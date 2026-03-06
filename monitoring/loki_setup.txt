@@ -1,0 +1,214 @@
+================================================================================
+GRAFANA LOKI MONITORING SETUP
+================================================================================
+Author: DevOps Intern
+Date: March 6, 2026
+Purpose: Log aggregation and monitoring for DevOps pipeline
+================================================================================
+
+1. STARTING LOKI
+================================================================================
+
+Method 1: Using Docker (Recommended for testing)
+-------------------------------------------------
+Command to start Loki:
+    docker run -d --name=loki -p 3100:3100 grafana/loki:latest
+
+Verify Loki is running:
+    curl http://localhost:3100/ready
+
+Expected response: "ready"
+
+
+Method 2: Using Docker Compose
+-------------------------------------------------
+Create a docker-compose.yml with:
+
+```yaml
+version: "3"
+services:
+  loki:
+    image: grafana/loki:latest
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+```
+
+Start with:
+    docker-compose up -d loki
+
+
+2. STARTING GRAFANA (For Log Visualization)
+================================================================================
+
+Start Grafana:
+    docker run -d --name=grafana -p 3000:3000 grafana/grafana:latest
+
+Access Grafana:
+    URL: http://localhost:3000
+    Default Username: admin
+    Default Password: admin
+    (You'll be prompted to change the password on first login)
+
+Add Loki as a data source in Grafana:
+    1. Go to Configuration > Data Sources
+    2. Click "Add data source"
+    3. Select "Loki"
+    4. Set URL to: http://loki:3100 (or http://localhost:3100)
+    5. Click "Save & Test"
+
+
+3. LOG FORWARDING SETUP
+================================================================================
+
+Method 1: Using Promtail (Loki's log shipper)
+----------------------------------------------
+Start Promtail:
+    docker run -d --name=promtail \
+      -v /var/log:/var/log \
+      -v $PWD/promtail-config.yml:/etc/promtail/config.yml \
+      grafana/promtail:latest \
+      -config.file=/etc/promtail/config.yml
+
+
+Method 2: Docker Container Logs to Loki
+----------------------------------------
+Run containers with Loki logging driver:
+    docker run --log-driver=loki \
+      --log-opt loki-url="http://localhost:3100/loki/api/v1/push" \
+      --log-opt loki-retries=5 \
+      --log-opt loki-batch-size=400 \
+      hello-devops:latest
+
+
+Method 3: Nomad Job Logs to Loki
+---------------------------------
+Configure Nomad to forward logs by adding to the task block:
+
+```hcl
+task "hello-python" {
+  logs {
+    max_files     = 5
+    max_file_size = 10
+  }
+}
+```
+
+Then use Promtail or Fluent Bit to collect Nomad logs from:
+    /var/nomad/alloc/<alloc-id>/alloc/logs/
+
+
+4. VIEWING LOGS
+================================================================================
+
+Method 1: Using Grafana UI
+---------------------------
+1. Open Grafana at http://localhost:3000
+2. Go to "Explore" section
+3. Select "Loki" as data source
+4. Use LogQL queries like:
+   - {job="hello-devops"}
+   - {container="hello-devops"} |= "Hello"
+
+
+Method 2: Using LogCLI (Command Line)
+--------------------------------------
+Install LogCLI:
+    # On Linux/Mac
+    curl -O -L "https://github.com/grafana/loki/releases/download/v2.8.0/logcli-linux-amd64.zip"
+    unzip logcli-linux-amd64.zip
+    chmod +x logcli-linux-amd64
+
+Query logs:
+    logcli query '{job="hello-devops"}' --addr=http://localhost:3100
+
+Tail logs in real-time:
+    logcli query '{job="hello-devops"}' --tail --addr=http://localhost:3100
+
+
+Method 3: Using HTTP API
+-------------------------
+Query logs via API:
+    curl -G -s "http://localhost:3100/loki/api/v1/query_range" \
+      --data-urlencode 'query={job="hello-devops"}' \
+      --data-urlencode 'limit=100'
+
+
+5. SAMPLE LOG QUERIES (LogQL)
+================================================================================
+
+Basic Queries:
+--------------
+- All logs from a job:        {job="hello-devops"}
+- Filter by container:        {container="hello-devops"}
+- Filter by text:             {job="hello-devops"} |= "Error"
+- Exclude text:               {job="hello-devops"} != "Debug"
+- Regex filter:               {job="hello-devops"} |~ "Error|Warning"
+
+Advanced Queries:
+-----------------
+- Count log lines:            count_over_time({job="hello-devops"}[5m])
+- Rate of logs:               rate({job="hello-devops"}[5m])
+- Logs with JSON parsing:    {job="hello-devops"} | json | level="error"
+
+
+6. MONITORING BEST PRACTICES
+================================================================================
+
+1. Label Consistency: Use consistent labels across all services
+2. Retention: Configure log retention based on storage capacity
+3. Alerts: Set up alerts for critical errors in Grafana
+4. Performance: Use caching and appropriate query limits
+5. Security: Secure Loki endpoint in production environments
+
+
+7. STOPPING AND CLEANUP
+================================================================================
+
+Stop Loki:
+    docker stop loki
+    docker rm loki
+
+Stop Grafana:
+    docker stop grafana
+    docker rm grafana
+
+Stop all monitoring:
+    docker stop loki grafana promtail
+    docker rm loki grafana promtail
+
+
+8. VERIFICATION CHECKLIST
+================================================================================
+
+□ Loki is running and accessible on port 3100
+□ Grafana is running and accessible on port 3000
+□ Loki data source is configured in Grafana
+□ Application logs are being forwarded to Loki
+□ Logs are queryable in Grafana Explore view
+□ Basic LogQL queries work correctly
+
+
+9. TROUBLESHOOTING
+================================================================================
+
+Issue: Loki not starting
+Solution: Check if port 3100 is available
+    netstat -ano | findstr :3100    (Windows)
+    lsof -i :3100                   (Linux/Mac)
+
+Issue: No logs appearing
+Solution: Verify log forwarding configuration and network connectivity
+
+Issue: Grafana can't connect to Loki
+Solution: Check if both containers are on the same Docker network
+    docker network create monitoring
+    docker run --network=monitoring --name=loki ...
+    docker run --network=monitoring --name=grafana ...
+
+
+================================================================================
+END OF LOKI SETUP DOCUMENTATION
+================================================================================
+
+For more information, visit: https://grafana.com/docs/loki/
